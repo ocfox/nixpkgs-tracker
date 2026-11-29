@@ -3,6 +3,8 @@
 
   inputs = {
     nixpkgs.url = "github:nixos/nixpkgs/nixos-unstable";
+    flake-parts.url = "github:hercules-ci/flake-parts";
+    flake-parts.inputs.nixpkgs-lib.follows = "nixpkgs";
   };
 
   outputs =
@@ -50,7 +52,7 @@
               pnpmDeps = pkgs.fetchPnpmDeps {
                 inherit pname version src;
                 fetcherVersion = 3;
-                hash = "sha256-iv1gQ9+g2YmpqvBC2s/jQOAPjL2P0QSg9cmkqF3oJOU=";
+                hash = "sha256-gqnsqZ8O/MhqrnynzECRk5cbIkvbRQeD9wRPmGnIDLk=";
               };
 
               nativeBuildInputs = with pkgs; [
@@ -63,6 +65,15 @@
                 runHook preBuild
                 pnpm build
                 runHook postBuild
+              '';
+
+              doCheck = true;
+
+              checkPhase = ''
+                runHook preCheck
+                pnpm typecheck
+                pnpm test
+                runHook postCheck
               '';
 
               installPhase = ''

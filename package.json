@@ -8,6 +8,7 @@
     "dev": "vite",
     "build": "vite build",
     "serve": "vite preview",
+    "test": "node --test tests/tracker.test.ts",
     "typecheck": "tsc --noEmit"
   },
   "license": "MIT",

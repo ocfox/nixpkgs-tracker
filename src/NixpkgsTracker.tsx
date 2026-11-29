@@ -7,21 +7,21 @@ import {
   onMount,
   Show,
 } from "solid-js";
+import {
+  ALL_BRANCHES,
+  API_BASE,
+  DEFAULT_BRANCHES,
+  HttpError,
+  buildCompareUrl,
+  errorMessage,
+  getReleaseBranches,
+  parsePrInput,
+  parseSavedBranches,
+} from "./tracker.ts";
 import "./NixpkgsTracker.css";
 
-const ALL_BRANCHES = [
-  "staging-next",
-  "master",
-  "nixos-unstable-small",
-  "nixpkgs-unstable",
-  "nixos-unstable",
-  "nixos-26.11",
-] as const;
-
-const DEFAULT_BRANCHES = ["nixos-unstable"] as const;
 const LS_TOKEN = "nixpkgs_tracker_token";
 const LS_BRANCHES = "nixpkgs_tracker_branches";
-const API_BASE = "https://api.github.com/repos/NixOS/nixpkgs";
 const GH_API_VERSION = "2022-11-28";
 
 type PRHeader = {
@@ -39,16 +39,6 @@ type BranchStatus = {
   error?: boolean;
 };
 
-class HttpError extends Error {
-  status: number;
-
-  constructor(status: number, message: string) {
-    super(message);
-    this.name = "HttpError";
-    this.status = status;
-  }
-}
-
 function canUseDOM(): boolean {
   return typeof window !== "undefined";
 }
@@ -61,18 +51,7 @@ function getToken(): string {
 function getSavedBranches(): Set<string> {
   if (!canUseDOM()) return new Set(DEFAULT_BRANCHES);
   try {
-    const saved = localStorage.getItem(LS_BRANCHES);
-    if (!saved) return new Set(DEFAULT_BRANCHES);
-
-    const parsed = JSON.parse(saved) as unknown;
-    if (!Array.isArray(parsed)) return new Set(DEFAULT_BRANCHES);
-
-    const valid = parsed.filter(
-      (b): b is string =>
-        typeof b === "string" &&
-        (ALL_BRANCHES as readonly string[]).includes(b),
-    );
-    return valid.length > 0 ? new Set(valid) : new Set(DEFAULT_BRANCHES);
+    return parseSavedBranches(localStorage.getItem(LS_BRANCHES));
   } catch {
     return new Set(DEFAULT_BRANCHES);
   }
@@ -152,7 +131,7 @@ async function checkBranch(
   signal?: AbortSignal,
 ): Promise<boolean> {
   const data = await fetchJSON<{ status: string }>(
-    `${API_BASE}/compare/${encodeURIComponent(branch)}...${encodeURIComponent(commitSha)}`,
+    buildCompareUrl(branch, commitSha),
     token,
     signal,
   );
@@ -179,36 +158,6 @@ function setPrToURL(pr: string) {
   history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
 }
 
-/** Accept bare numbers or GitHub PR URLs. */
-function parsePrInput(raw: string): string | null {
-  const value = raw.trim();
-  if (!value) return null;
-
-  const fromUrl = value.match(/github\.com\/[^/]+\/[^/]+\/pull\/(\d+)/i);
-  if (fromUrl) return fromUrl[1];
-
-  const bare = value.match(/^#?(\d+)$/);
-  if (bare) return bare[1];
-
-  return null;
-}
-
-function errorMessage(err: unknown): string {
-  if (err instanceof HttpError) {
-    if (err.status === 403 || err.status === 429) {
-      return "API rate limit exceeded — set a GitHub token to increase the limit";
-    }
-    if (err.status === 404) return "PR not found";
-    if (err.status === 401) return "Invalid GitHub token";
-    if (err.status === 0) return "Network error — check your connection";
-    return `Request failed (HTTP ${err.status})`;
-  }
-  if (err instanceof DOMException && err.name === "AbortError") {
-    return "";
-  }
-  return "Request failed — check the PR number or network";
-}
-
 export function NixpkgsTracker() {
   const [prInput, setPrInput] = createSignal(getPrFromURL());
   const [selectedBranches, setSelectedBranches] = createSignal(
@@ -223,8 +172,6 @@ export function NixpkgsTracker() {
 
   const [prTitle, setPrTitle] = createSignal("");
   const [prNumber, setPrNumber] = createSignal("");
-  const [prClosed, setPrClosed] = createSignal(false);
-  const [prMerged, setPrMerged] = createSignal(false);
   const [prBase, setPrBase] = createSignal("");
   const [branchStatuses, setBranchStatuses] = createSignal<BranchStatus[]>([]);
   const [copied, setCopied] = createSignal(false);
@@ -233,7 +180,10 @@ export function NixpkgsTracker() {
   let activeController: AbortController | null = null;
   let copyResetTimer: ReturnType<typeof setTimeout> | undefined;
 
-  const isRelease = createMemo(() => prBase().startsWith("release-"));
+  const releaseBranches = createMemo(() =>
+    prBase() ? getReleaseBranches(prBase()) : null,
+  );
+  const isRelease = createMemo(() => releaseBranches() !== null);
 
   const mergedCount = createMemo(
     () => branchStatuses().filter((b) => b.merged).length,
@@ -258,14 +208,18 @@ export function NixpkgsTracker() {
     setToken(next);
   }
 
-  function clearToken() {
-    localStorage.removeItem(LS_TOKEN);
-    setToken("");
+  function resetResult() {
+    setCopyError("");
+    setPrTitle("");
+    setPrBase("");
+    setBranchStatuses([]);
   }
 
   async function handleCheck() {
     const prNum = parsePrInput(prInput());
     if (!prNum) {
+      resetResult();
+      setPrNumber("");
       setError("Enter a valid PR number or GitHub pull request URL");
       return;
     }
@@ -279,12 +233,7 @@ export function NixpkgsTracker() {
     setPrNumber(prNum);
     setLoading(true);
     setError("");
-    setCopyError("");
-    setPrTitle("");
-    setPrClosed(false);
-    setPrMerged(false);
-    setPrBase("");
-    setBranchStatuses([]);
+    resetResult();
 
     try {
       const header = await getPRHeader(prNum, token(), controller.signal);
@@ -292,8 +241,6 @@ export function NixpkgsTracker() {
       if (controller.signal.aborted) return;
 
       setPrTitle(header.title);
-      setPrClosed(header.closed);
-      setPrMerged(header.merged);
       setPrBase(header.base);
 
       if (!header.merged) {
@@ -312,9 +259,9 @@ export function NixpkgsTracker() {
         return;
       }
 
-      const branches = header.base.startsWith("release-")
-        ? [header.base]
-        : ALL_BRANCHES.filter((b) => selectedBranches().has(b));
+      const branches =
+        getReleaseBranches(header.base) ??
+        ALL_BRANCHES.filter((b) => selectedBranches().has(b));
 
       if (branches.length === 0) {
         setError("Select at least one branch to check");
@@ -374,7 +321,7 @@ export function NixpkgsTracker() {
   }
 
   async function handleCopyImage() {
-    if (!resultCardRef || !prTitle()) return;
+    if (!resultCardRef || !prTitle() || branchStatuses().length === 0) return;
     setCopyError("");
     try {
       const dataUrl = await toPng(resultCardRef, {
@@ -415,13 +362,6 @@ export function NixpkgsTracker() {
 
   return (
     <div class="tracker">
-      <header class="header">
-        <h1 class="title">Nixpkgs Tracker</h1>
-        <p class="subtitle">
-          Check whether a nixpkgs PR has reached your branches
-        </p>
-      </header>
-
       <div class="main-row">
         <Show when={!isRelease()}>
           <div class="branch-section">
@@ -486,7 +426,7 @@ export function NixpkgsTracker() {
               type="button"
               class="btn"
               onClick={() => void handleCopyImage()}
-              disabled={!prTitle() || loading()}
+              disabled={branchStatuses().length === 0 || loading()}
             >
               {copied() ? "Copied!" : "Copy image"}
             </button>
@@ -516,24 +456,11 @@ export function NixpkgsTracker() {
             #{prNumber()} {prTitle()}
           </a>
 
-          <div class="pr-meta">
-            <Show when={prMerged()}>
-              <span class="badge badge-merged">Merged</span>
-            </Show>
-            <Show when={prClosed()}>
-              <span class="badge badge-closed">Closed</span>
-            </Show>
-            <Show when={!prMerged() && !prClosed()}>
-              <span class="badge badge-open">Open</span>
-            </Show>
-            <Show when={prBase()}>
-              <span class="badge badge-base">base: {prBase()}</span>
-            </Show>
-          </div>
-
           <Show when={isRelease()}>
             <p class="release-hint">
-              Release branch detected, checking {prBase()} only
+              {(releaseBranches()?.length ?? 0) <= 1
+                ? `Release branch detected, checking ${prBase()} only`
+                : `Release branch detected (${prBase()}), checking release branches`}
             </p>
           </Show>
 
@@ -603,16 +530,7 @@ export function NixpkgsTracker() {
               onInput={(e) => saveToken(e.currentTarget.value)}
               aria-label="GitHub personal access token"
             />
-            <Show when={token()}>
-              <button type="button" class="btn btn-small" onClick={clearToken}>
-                Clear
-              </button>
-            </Show>
           </div>
-          <p class="token-hint">
-            Stored only in this browser's localStorage. Needs public repo read
-            access.
-          </p>
         </Show>
       </div>
     </div>
