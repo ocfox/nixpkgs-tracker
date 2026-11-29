@@ -15,7 +15,7 @@ const ALL_BRANCHES = [
   "nixos-unstable-small",
   "nixpkgs-unstable",
   "nixos-unstable",
-  "nixos-26.05",
+  "nixos-26.11",
 ] as const;
 
 const DEFAULT_BRANCHES = ["nixos-unstable"] as const;
