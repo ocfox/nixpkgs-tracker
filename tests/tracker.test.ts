@@ -9,6 +9,7 @@ import {
   getReleaseBranches,
   parsePrInput,
   parseSavedBranches,
+  resolveBranches,
 } from "../src/tracker.ts";
 
 describe("parsePrInput", () => {
@@ -58,8 +59,11 @@ describe("parseSavedBranches", () => {
     );
   });
 
-  it("includes at least one nixos-XX.YY release branch in ALL_BRANCHES", () => {
-    assert.ok(ALL_BRANCHES.some((b) => /^nixos-\d{2}\.\d{2}$/.test(b)));
+  it("includes at least one nixos-XX.YY release branch and pairs the latest with -small", () => {
+    const releases = ALL_BRANCHES.filter((b) => /^nixos-\d{2}\.\d{2}$/.test(b));
+    assert.ok(releases.length > 0);
+    const latest = releases.at(-1)!;
+    assert.ok((ALL_BRANCHES as readonly string[]).includes(`${latest}-small`));
     assert.ok(!ALL_BRANCHES.includes("nixos-20.09" as never));
   });
 });
@@ -93,6 +97,48 @@ describe("getReleaseBranches", () => {
     assert.deepEqual(getReleaseBranches("release-custom"), ["release-custom"]);
     assert.equal(getReleaseBranches("master"), null);
     assert.equal(getReleaseBranches("staging-next"), null);
+  });
+});
+
+describe("resolveBranches", () => {
+  it("uses selected branches in ALL_BRANCHES order for master PRs", () => {
+    const selected = new Set(["nixos-unstable", "master"]);
+    assert.deepEqual(resolveBranches("master", selected), [
+      "master",
+      "nixos-unstable",
+    ]);
+  });
+
+  it("does not inject rebased topic branches like python-updates", () => {
+    const selected = new Set(["staging", "nixos-unstable"]);
+    assert.deepEqual(resolveBranches("python-updates", selected), [
+      "staging",
+      "nixos-unstable",
+    ]);
+  });
+
+  it("expands staging and staging-next base branches in propagation order", () => {
+    const selected = new Set(["nixos-unstable"]);
+    assert.deepEqual(resolveBranches("staging", selected), [
+      "staging",
+      "staging-next",
+      "master",
+      "nixos-unstable",
+    ]);
+    assert.deepEqual(resolveBranches("staging-next", selected), [
+      "staging-next",
+      "master",
+      "nixos-unstable",
+    ]);
+  });
+
+  it("delegates release pipeline branches to getReleaseBranches", () => {
+    const selected = new Set(["nixos-unstable"]);
+    assert.deepEqual(resolveBranches("release-26.11", selected), [
+      "release-26.11",
+      "nixos-26.11-small",
+      "nixos-26.11",
+    ]);
   });
 });
 

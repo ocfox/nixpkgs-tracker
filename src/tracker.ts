@@ -1,9 +1,11 @@
 export const ALL_BRANCHES = [
+  "staging",
   "staging-next",
   "master",
   "nixos-unstable-small",
   "nixpkgs-unstable",
   "nixos-unstable",
+  "nixos-26.11-small",
   "nixos-26.11",
 ] as const;
 
@@ -90,6 +92,27 @@ export function getReleaseBranches(base: string): string[] | null {
   }
 
   return null;
+}
+
+/**
+ * Resolve the ordered list of branches to check for a PR given its base branch
+ * and the user's selected branches, keeping strict propagation order.
+ */
+export function resolveBranches(base: string, selected: Set<string>): string[] {
+  const releaseBranches = getReleaseBranches(base);
+  if (releaseBranches) return releaseBranches;
+
+  const forced = new Set<string>();
+  if (base === "staging") {
+    forced.add("staging");
+    forced.add("staging-next");
+    forced.add("master");
+  } else if (base === "staging-next") {
+    forced.add("staging-next");
+    forced.add("master");
+  }
+
+  return ALL_BRANCHES.filter((b) => forced.has(b) || selected.has(b));
 }
 
 /**

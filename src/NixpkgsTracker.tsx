@@ -17,6 +17,7 @@ import {
   getReleaseBranches,
   parsePrInput,
   parseSavedBranches,
+  resolveBranches,
 } from "./tracker.ts";
 import "./NixpkgsTracker.css";
 
@@ -259,9 +260,7 @@ export function NixpkgsTracker() {
         return;
       }
 
-      const branches =
-        getReleaseBranches(header.base) ??
-        ALL_BRANCHES.filter((b) => selectedBranches().has(b));
+      const branches = resolveBranches(header.base, selectedBranches());
 
       if (branches.length === 0) {
         setError("Select at least one branch to check");
@@ -363,32 +362,30 @@ export function NixpkgsTracker() {
   return (
     <div class="tracker">
       <div class="main-row">
-        <Show when={!isRelease()}>
-          <div class="branch-section">
-            <p class="branch-label" id="branch-label">
-              Branches
-            </p>
-            <div
-              class="branch-checkboxes"
-              role="group"
-              aria-labelledby="branch-label"
-            >
-              <For each={[...ALL_BRANCHES]}>
-                {(b) => (
-                  <label class="branch-checkbox">
-                    <input
-                      type="checkbox"
-                      checked={selectedBranches().has(b)}
-                      onChange={() => handleToggleBranch(b)}
-                      disabled={loading()}
-                    />
-                    <span>{b}</span>
-                  </label>
-                )}
-              </For>
-            </div>
+        <div class="branch-section">
+          <p class="branch-label" id="branch-label">
+            Branches
+          </p>
+          <div
+            class="branch-checkboxes"
+            role="group"
+            aria-labelledby="branch-label"
+          >
+            <For each={[...ALL_BRANCHES]}>
+              {(b) => (
+                <label class="branch-checkbox">
+                  <input
+                    type="checkbox"
+                    checked={selectedBranches().has(b)}
+                    onChange={() => handleToggleBranch(b)}
+                    disabled={loading()}
+                  />
+                  <span>{b}</span>
+                </label>
+              )}
+            </For>
           </div>
-        </Show>
+        </div>
 
         <div class="input-col">
           <div class="input-group">
