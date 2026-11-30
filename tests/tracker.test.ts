@@ -45,19 +45,22 @@ describe("parseSavedBranches", () => {
   });
 
   it("filters out retired or unknown branches", () => {
+    const activeRelease = ALL_BRANCHES.find((b) => /^nixos-\d{2}\.\d{2}$/.test(b));
+    assert.ok(activeRelease, "ALL_BRANCHES should contain at least one release branch");
+
     assert.deepEqual(
-      [...parseSavedBranches('["nixos-26.05"]')],
+      [...parseSavedBranches('["nixos-20.09"]')],
       [...DEFAULT_BRANCHES],
     );
     assert.deepEqual(
-      [...parseSavedBranches('["nixos-26.05","nixos-26.11","master"]')],
-      ["nixos-26.11", "master"],
+      [...parseSavedBranches(JSON.stringify(["nixos-20.09", activeRelease, "master"]))],
+      [activeRelease, "master"],
     );
   });
 
-  it("includes nixos-26.11 in ALL_BRANCHES", () => {
-    assert.ok(ALL_BRANCHES.includes("nixos-26.11"));
-    assert.ok(!ALL_BRANCHES.includes("nixos-26.05" as never));
+  it("includes at least one nixos-XX.YY release branch in ALL_BRANCHES", () => {
+    assert.ok(ALL_BRANCHES.some((b) => /^nixos-\d{2}\.\d{2}$/.test(b)));
+    assert.ok(!ALL_BRANCHES.includes("nixos-20.09" as never));
   });
 });
 

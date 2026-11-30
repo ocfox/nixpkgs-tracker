@@ -1,0 +1,62 @@
+name: Update NixOS Releases
+
+on:
+  schedule:
+    # Daily during release & EOL windows (May-Jun, Nov-Dec)
+    - cron: "0 0 * 5,6,11,12 *"
+    # Bi-weekly check in Jan and Jul in case EOL/release spills over
+    - cron: "0 0 1,15 1,7 *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: update-releases
+  cancel-in-progress: false
+
+jobs:
+  update-releases:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Sync active NixOS releases
+        run: node scripts/update-releases.mjs
+
+      - name: Check for changes
+        id: git-status
+        run: |
+          if git diff --quiet src/tracker.ts; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: pnpm/action-setup@v4
+        if: steps.git-status.outputs.changed == 'true'
+        with:
+          version: 10
+
+      - name: Validate before committing
+        if: steps.git-status.outputs.changed == 'true'
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm typecheck
+          pnpm test
+          pnpm build
+
+      - name: Commit and push release update
+        if: steps.git-status.outputs.changed == 'true'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          releases=$(node -e 'import("./src/tracker.ts").then(m => console.log(m.ALL_BRANCHES.filter(b => /^nixos-\d{2}\.\d{2}$/.test(b)).join(", ")))')
+          git add src/tracker.ts
+          git commit -m "chore: sync releases (${releases})"
+          git pull --rebase
+          git push
