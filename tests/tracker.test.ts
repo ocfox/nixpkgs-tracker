@@ -73,6 +73,7 @@ describe("getReleaseBranches", () => {
     assert.deepEqual(getReleaseBranches("release-26.11"), [
       "release-26.11",
       "nixos-26.11-small",
+      "nixpkgs-26.11",
       "nixos-26.11",
     ]);
   });
@@ -82,6 +83,7 @@ describe("getReleaseBranches", () => {
       "staging-next-26.11",
       "release-26.11",
       "nixos-26.11-small",
+      "nixpkgs-26.11",
       "nixos-26.11",
     ]);
     assert.deepEqual(getReleaseBranches("staging-26.11"), [
@@ -89,6 +91,7 @@ describe("getReleaseBranches", () => {
       "staging-next-26.11",
       "release-26.11",
       "nixos-26.11-small",
+      "nixpkgs-26.11",
       "nixos-26.11",
     ]);
   });
@@ -137,9 +140,24 @@ describe("resolveBranches", () => {
     assert.deepEqual(resolveBranches("release-26.11", selected), [
       "release-26.11",
       "nixos-26.11-small",
+      "nixpkgs-26.11",
       "nixos-26.11",
     ]);
   });
+
+  for (const branch of ALL_BRANCHES.filter((b) => /^nixpkgs-\d{2}\.\d{2}$/.test(b))) {
+    it(`checks ${branch} when selected or when tracking its release pipeline`, () => {
+      const selected = parseSavedBranches(JSON.stringify([branch]));
+      const version = branch.slice("nixpkgs-".length);
+      assert.deepEqual(resolveBranches("master", selected), [branch]);
+      assert.deepEqual(resolveBranches(`release-${version}`, new Set()), [
+        `release-${version}`,
+        `nixos-${version}-small`,
+        branch,
+        `nixos-${version}`,
+      ]);
+    });
+  }
 });
 
 describe("buildCompareUrl", () => {
