@@ -6,7 +6,7 @@ const REGISTRY_URL = "https://channels.nixos.org/flake-registry.json";
 const NIXPKGS_REPO = "https://github.com/NixOS/nixpkgs.git";
 const TRACKER_PATH = resolve(import.meta.dirname, "../src/tracker.ts");
 const RELEASE_RE = /^nixos-(\d{2})\.(\d{2})$/;
-const RELEASE_ENTRY_RE = /^nixos-\d{2}\.\d{2}(?:-small)?$/;
+const RELEASE_ENTRY_RE = /^(?:nixos-\d{2}\.\d{2}(?:-small)?|nixpkgs-\d{2}\.\d{2})$/;
 
 function compareReleaseBranches(a, b) {
   const ma = a.match(RELEASE_RE);
@@ -25,20 +25,14 @@ async function fetchActiveRegistryBranches() {
     throw new Error("Unexpected flake-registry.json schema: missing flakes array");
   }
 
-  const releases = new Set();
-  const smalls = new Set();
+  const branches = new Set();
   for (const entry of data.flakes) {
     if (entry?.from?.id !== "nixpkgs") continue;
     const ref = entry?.from?.ref;
-    if (typeof ref !== "string") continue;
-    if (RELEASE_RE.test(ref)) releases.add(ref);
-    else if (RELEASE_ENTRY_RE.test(ref)) smalls.add(ref);
+    if (typeof ref === "string" && RELEASE_ENTRY_RE.test(ref)) branches.add(ref);
   }
 
-  return {
-    releases: [...releases].sort(compareReleaseBranches),
-    smalls,
-  };
+  return branches;
 }
 
 function fetchExistingBranches(branches) {
@@ -87,17 +81,15 @@ function updateTrackerFile(filePath, releases, dryRun) {
 }
 
 const dryRun = process.argv.includes("--dry-run");
-const { releases: registryReleases, smalls: registrySmalls } =
-  await fetchActiveRegistryBranches();
+const registryBranches = await fetchActiveRegistryBranches();
+const registryReleases = [...registryBranches]
+  .filter((b) => RELEASE_RE.test(b))
+  .sort(compareReleaseBranches);
 if (registryReleases.length === 0) {
   throw new Error("No active nixos-XX.YY branches found in flake-registry.json");
 }
 
-const latestCandidateSmall = `${registryReleases.at(-1)}-small`;
-const toVerify = registrySmalls.has(latestCandidateSmall)
-  ? [...registryReleases, latestCandidateSmall]
-  : registryReleases;
-const existing = fetchExistingBranches(toVerify);
+const existing = fetchExistingBranches([...registryBranches]);
 
 const verifiedReleases = registryReleases.filter((b) => existing.has(b));
 if (verifiedReleases.length === 0) {
@@ -108,11 +100,14 @@ if (verifiedReleases.length === 0) {
 
 // Pair only the latest active release with its -small channel (mirrors nixos-unstable-small).
 const latestRelease = verifiedReleases.at(-1);
-const latestSmall = `${latestRelease}-small`;
-const finalBranches = verifiedReleases.flatMap((b) =>
-  b === latestRelease && registrySmalls.has(latestSmall) && existing.has(latestSmall)
-    ? [latestSmall, b]
-    : [b],
-);
+const finalBranches = verifiedReleases.flatMap((b) => {
+  const small = `${b}-small`;
+  const nixpkgs = b.replace(/^nixos-/, "nixpkgs-");
+  return [
+    ...(b === latestRelease && existing.has(small) ? [small] : []),
+    ...(existing.has(nixpkgs) ? [nixpkgs] : []),
+    b,
+  ];
+});
 
 updateTrackerFile(TRACKER_PATH, finalBranches, dryRun);

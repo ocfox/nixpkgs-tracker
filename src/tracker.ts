@@ -7,6 +7,7 @@ export const ALL_BRANCHES = [
   "nixos-unstable",
   "nixos-26.05",
   "nixos-26.11-small",
+  "nixpkgs-26.11",
   "nixos-26.11",
 ] as const;
 
@@ -64,28 +65,19 @@ export function parseSavedBranches(raw: string | null): Set<string> {
  * Returns null for non-release PRs.
  */
 export function getReleaseBranches(base: string): string[] | null {
-  const releaseMatch = base.match(/^release-(\d+\.\d+)$/);
-  if (releaseMatch) {
-    const ver = releaseMatch[1];
-    return [base, `nixos-${ver}-small`, `nixos-${ver}`];
-  }
+  const match = base.match(/^(release|staging-next|staging)-(\d+\.\d+)$/);
+  if (match) {
+    const [, stage, ver] = match;
+    const channels = [`nixos-${ver}-small`];
+    const nixpkgsBranch = `nixpkgs-${ver}`;
+    if ((ALL_BRANCHES as readonly string[]).includes(nixpkgsBranch)) {
+      channels.push(nixpkgsBranch);
+    }
+    channels.push(`nixos-${ver}`);
 
-  const stagingNextMatch = base.match(/^staging-next-(\d+\.\d+)$/);
-  if (stagingNextMatch) {
-    const ver = stagingNextMatch[1];
-    return [base, `release-${ver}`, `nixos-${ver}-small`, `nixos-${ver}`];
-  }
-
-  const stagingMatch = base.match(/^staging-(\d+\.\d+)$/);
-  if (stagingMatch) {
-    const ver = stagingMatch[1];
-    return [
-      base,
-      `staging-next-${ver}`,
-      `release-${ver}`,
-      `nixos-${ver}-small`,
-      `nixos-${ver}`,
-    ];
+    const stages = [`staging-${ver}`, `staging-next-${ver}`, `release-${ver}`];
+    const start = stage === "staging" ? 0 : stage === "staging-next" ? 1 : 2;
+    return [...stages.slice(start), ...channels];
   }
 
   if (base.startsWith("release-")) {
